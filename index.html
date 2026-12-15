@@ -126,74 +126,45 @@ select.sel,.field select{border:1px solid var(--line);background:var(--surface);
 </div>
 <div id="layer"></div>
 
-<script>
-/* Standalone mode: replaces the Claude database with localStorage so the page works on any static host (GitHub Pages). */
-(function(){
-  if(window.claude)return;
-  var P='uniswap:';
-  function read(n){try{return JSON.parse(localStorage.getItem(P+n)||'{}');}catch(e){return {};}}
-  function write(n,o){try{localStorage.setItem(P+n,JSON.stringify(o));}catch(e){}}
-  var subs={};
-  function notify(n){(subs[n]||[]).slice().forEach(function(f){f();});}
-  function snap(id,data){return {id:id,exists:true,data:function(){return data;},metadata:{fromCache:false,hasPendingWrites:false}};}
-  function newId(){return 'd'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
+<script>window.FIREBASE_CONFIG={apiKey:"AIzaSyDrbQEGKMofuYv3tULKUFVlccFTNC3AG8c",authDomain:"uniswap-abd51.firebaseapp.com",projectId:"uniswap-abd51",storageBucket:"uniswap-abd51.firebasestorage.app",messagingSenderId:"588875685281",appId:"1:588875685281:web:9ceef1c8d09181ef2dbfe0"};window.claudeReady=new Promise(function(r){window.__resolveClaude=r;});</script>
+<script type="module">
+/* Firebase adapter: gives the page the same small db/user API it used on Claude, backed by Firestore + Google sign-in. */
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {getFirestore,collection,doc,setDoc,updateDoc,deleteDoc,onSnapshot,query,orderBy,where} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+(async function(){
+  const CFG=window.FIREBASE_CONFIG;
+  if(!CFG){window.__resolveClaude(null);return;}
+  const app=initializeApp(CFG),fs=getFirestore(app),auth=getAuth(app);
+  const err=e=>({code:e&&e.code,message:e&&e.message});
+  const wrap=d=>({id:d.id,exists:d.exists(),data:()=>d.data(),metadata:{fromCache:d.metadata.fromCache,hasPendingWrites:d.metadata.hasPendingWrites}});
   function coll(n){
-    function make(order){
-      return {
-        orderBy:function(f,d){return make({f:f,d:d||'asc'});},
-        onSnapshot:function(next){
-          function run(){
-            var docs=Object.keys(read(n)).map(function(id){return snap(id,read(n)[id]);});
-            if(order)docs.sort(function(a,b){var x=a.data()[order.f]||0,y=b.data()[order.f]||0;return order.d==='desc'?y-x:x-y;});
-            next({docs:docs,size:docs.length,empty:!docs.length});
-          }
-          (subs[n]=subs[n]||[]).push(run);setTimeout(run,0);
-          return function(){subs[n]=subs[n].filter(function(f){return f!==run;});};
-        }
-      };
-    }
-    var c=make(null);
-    c.doc=function(id){
-      id=id||newId();
-      return {id:id,
-        set:function(d){var o=read(n);o[id]=JSON.parse(JSON.stringify(d));write(n,o);notify(n);return Promise.resolve();},
-        update:function(d){var o=read(n);if(!o[id])return Promise.reject({code:'invalid_argument'});Object.assign(o[id],d);write(n,o);notify(n);return Promise.resolve();},
-        delete:function(){var o=read(n);delete o[id];write(n,o);notify(n);return Promise.resolve();}};
-    };
+    const mk=cs=>({
+      orderBy:(f,d)=>mk(cs.concat([orderBy(f,d||'asc')])),
+      where:(f,op,v)=>mk(cs.concat([where(f,op,v)])),
+      onSnapshot:(next,onErr)=>onSnapshot(query(collection(fs,n),...cs),
+        s=>next({docs:s.docs.map(wrap),size:s.size,empty:s.empty}),e=>onErr&&onErr(err(e)))
+    });
+    const c=mk([]);
+    c.doc=id=>{const ref=id?doc(fs,n,id):doc(collection(fs,n));
+      return {id:ref.id,set:d=>setDoc(ref,d),update:d=>updateDoc(ref,d),delete:()=>deleteDoc(ref),
+        onSnapshot:(next,onErr)=>onSnapshot(ref,s=>next(wrap(s)),e=>onErr&&onErr(err(e)))};};
     return c;
   }
-  /* first visit: a few clearly labelled example students and items so the page is not empty */
-  if(!localStorage.getItem(P+'seeded')){
-    var t=Date.now();
-    write('students',{
-      demo1:{name:'سارة (حساب تجريبي)',faculty:'هندسة - سنة تانية',contact:'01000000001',updatedAt:t},
-      demo2:{name:'عمر (حساب تجريبي)',faculty:'هندسة - سنة أولى',contact:'01000000002',updatedAt:t}});
-    write('items',{
-      i1:{type:'exchange',title:'كتاب Thomas Calculus',category:'books',condition:'كويسة',desc:'مثال تجريبي. نضيف ومفيش كتابة جواه.',price:null,want:'كتاب فيزياء 2',duration:'',ownerId:'demo1',status:'available',createdAt:t-7200000},
-      i2:{type:'gift',title:'مسطرة T وأدوات رسم هندسي',category:'eng',condition:'مستعملة',desc:'مثال تجريبي. مش محتاجينها بعد ما خلصنا المادة.',price:null,want:'',duration:'',ownerId:'demo1',status:'available',createdAt:t-3600000},
-      i3:{type:'sell',title:'آلة حاسبة Casio fx-991',category:'calc',condition:'زي الجديدة',desc:'مثال تجريبي.',price:350,want:'',duration:'',ownerId:'demo2',status:'available',createdAt:t-1800000},
-      i4:{type:'borrow',title:'لابتوب للاستعارة أيام الامتحانات',category:'elec',condition:'كويسة',desc:'مثال تجريبي.',price:null,want:'',duration:'أسبوع',ownerId:'demo2',status:'available',createdAt:t-600000}});
-    try{localStorage.setItem(P+'seeded','1');}catch(e){}
-  }
-  var me=localStorage.getItem(P+'me');
-  if(!me){me='u'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);try{localStorage.setItem(P+'me',me);}catch(e){}}
-  window.claude={use:function(name){
-    if(name==='db')return Promise.resolve({collection:coll});
-    if(name==='user')return Promise.resolve({id:function(){return Promise.resolve(me);},can:function(){return Promise.resolve(true);}});
-    return Promise.resolve(null);}};
-  addEventListener('storage',function(e){if(e.key&&e.key.indexOf(P)===0){['items','requests','students'].forEach(notify);}});
-  /* demo-mode bar: note + account switcher (to act as another student in the same browser) */
-  var wrap=document.querySelector('.wrap'),header=document.querySelector('header.bar');
-  var note=document.createElement('div');note.className='banner';
-  note.textContent='نسخة تجريبية: البيانات محفوظة في متصفحك أنت بس. بدّل الحساب من القايمة اللي فوق عشان تجرب دور طالب تاني.';
-  header.after(note);
-  var sel=document.createElement('select');sel.className='sel';sel.setAttribute('aria-label','تبديل الحساب');
-  var st=read('students'),ids=Object.keys(st);
-  if(ids.indexOf(me)===-1)ids.push(me);
-  ids.forEach(function(id){var o=document.createElement('option');o.value=id;o.textContent=(st[id]&&st[id].name)||'حساب جديد (من غير بيانات)';if(id===me)o.selected=true;sel.append(o);});
-  var nw=document.createElement('option');nw.value='__new';nw.textContent='+ حساب طالب جديد';sel.append(nw);
-  sel.addEventListener('change',function(){var v=sel.value;if(v==='__new')v='u'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);try{localStorage.setItem(P+'me',v);}catch(e){}location.reload();});
-  document.querySelector('.spacer').after(sel);
+  const first=await new Promise(r=>{const un=onAuthStateChanged(auth,u=>{un();r(u);});});
+  window.__googleName=(first&&first.displayName)||'';
+  window.__signIn=()=>signInWithPopup(auth,new GoogleAuthProvider()).then(()=>location.reload()).catch(e=>{
+    if(e&&e.code!=='auth/popup-closed-by-user'&&e.code!=='auth/cancelled-popup-request')alert('مقدرناش نسجل الدخول ('+(e.code||'؟')+')');});
+  /* sign in / out button in the top bar */
+  const sp=document.querySelector('.spacer');
+  if(sp){const b=document.createElement('button');b.type='button';b.className='btn';
+    b.textContent=first?'خروج':'دخول بجوجل';
+    b.addEventListener('click',()=>{if(first)signOut(auth).then(()=>location.reload());else window.__signIn();});
+    sp.after(b);}
+  window.__resolveClaude({use:async name=>{
+    if(name==='db')return {collection:coll};
+    if(name==='user')return {id:async()=>first?first.uid:null,can:async()=>true};
+    return null;}});
 })();
 </script>
 <script>
@@ -206,7 +177,7 @@ const ICONS={
   eng:'<path d="M4 20V4l16 16z"/><path d="M4 12h3M4 16h2M8 20v-3M12 20v-2"/>',
   elec:'<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
   other:'<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>'};
-const S={items:[],reqs:[],students:{},me:null,db:null,canWrite:true,offline:false,loaded:{i:false,r:false,s:false},
+const S={items:[],reqs:[],students:{},me:null,db:null,canWrite:true,offline:false,myContact:'',loaded:{i:false,r:false,s:false},
   view:'home',q:'',type:'all',cat:'all',tab:'items',delArm:null};
 const $=s=>document.querySelector(s);
 function h(tag,attrs,...kids){const e=document.createElement(tag);
@@ -227,10 +198,11 @@ function avatar(id){return h('span',{class:'av',text:(nameOf(id)||'ط').trim().c
 
 /* ---------- data ---------- */
 async function safe(fn,okMsg){try{await fn();if(okMsg)toast(okMsg);return true;}
-  catch(e){toast(e?.code==='quota_exceeded'?'المساحة امتلت، مش هينفع نضيف أكتر':'حصلت مشكلة، جرب تاني');return false;}}
+  catch(e){console.error(e);toast(e?.code==='quota_exceeded'?'المساحة امتلت، مش هينفع نضيف أكتر':'حصلت مشكلة، جرب تاني ('+(e?.code||'؟')+')');return false;}}
 const col=n=>S.db.collection(n);
 function ensureAccount(){ // returns true when the user can act
-  if(S.offline||!S.db||!S.me){toast('لازم تسجل دخول الأول عشان تعرض أو تطلب');return false;}
+  if(S.offline||!S.db){toast('مش قادرين نوصل للبيانات دلوقتي');return false;}
+  if(!S.me){toast('سجّل دخول بحساب جوجل الأول');window.__signIn&&window.__signIn();return false;}
   if(!S.canWrite){toast('حسابك للمشاهدة بس، اطلب صلاحية مشاركة');return false;}
   if(!myProfile()){openProfile();return false;}
   return true;}
@@ -252,16 +224,18 @@ function openProfile(){
   const f=(id,label,val,ph,hint)=>h('div',{class:'field'},h('label',{for:id,text:label}),h('input',{id,value:val||'',placeholder:ph||'',maxlength:80}),hint&&h('span',{class:'hint',text:hint}));
   const form=h('form',{novalidate:true},
     h('p',{class:'meta',text:'بياناتك دي بتظهر لصاحب الحاجة بس لما يقبل طلبك.'}),
-    f('p-name','اسمك','' + (p.name||''),'مثلاً: سارة محمد'),
+    f('p-name','اسمك',(p.name||window.__googleName||''),'مثلاً: سارة محمد'),
     f('p-fac','كليتك وسنتك',p.faculty,'هندسة - سنة تانية'),
-    f('p-contact','طريقة التواصل',p.contact,'رقم واتساب أو يوزر تليجرام','هتظهر بس للطرف التاني بعد قبول الطلب.'),
+    f('p-contact','طريقة التواصل',S.myContact||'','رقم واتساب أو يوزر تليجرام','محفوظة عندك إنتِ بس، وبتتبعت للطرف التاني بعد قبول الطلب بس.'),
     h('div',{class:'row'},h('button',{class:'btn primary',type:'submit',text:'احفظ'}),h('button',{class:'btn',type:'button',onclick:closeModal,text:'إلغاء'})));
   form.addEventListener('submit',async e=>{e.preventDefault();
     const name=$('#p-name').value.trim(),contact=$('#p-contact').value.trim();
     if(!name||!contact){toast('الاسم وطريقة التواصل مطلوبين');return;}
     if(!S.db||!S.me){toast('لازم تسجل دخول الأول');return;}
-    const ok=await safe(()=>col('students').doc(S.me).set({name,faculty:$('#p-fac').value.trim(),contact,updatedAt:Date.now()}),'اتسجلت بياناتك');
-    if(ok)closeModal();});
+    const ok=await safe(async()=>{
+      await col('students').doc(S.me).set({name,faculty:$('#p-fac').value.trim(),updatedAt:Date.now()});
+      await col('private').doc(S.me).set({contact});},'اتسجلت بياناتك');
+    if(ok){S.myContact=contact;closeModal();}});
   modal(myProfile()?'بياناتي':'سجّل بياناتك',form);}
 
 /* ---------- add / edit ---------- */
@@ -323,7 +297,7 @@ function openDetail(id){
   }else if(myReq){
     const own=stu(it.ownerId);
     body.append(h('div',{class:'item'},h('b',{text:'طلبك: '}),h('span',{class:'st '+myReq.status,text:{pending:'مستني الرد',accepted:'اتقبل',rejected:'اتّرفض'}[myReq.status]}),
-      myReq.status==='accepted'&&h('div',{class:'contact',text:'كلّم '+(own?.name||'صاحب الحاجة')+': '+(own?.contact||'—')}),
+      myReq.status==='accepted'&&h('div',{class:'contact',text:'كلّم '+(own?.name||'صاحب الحاجة')+': '+(myReq.ownerContact||'—')}),
       myReq.status==='pending'&&h('div',{class:'actions'},h('button',{class:'btn sm danger',type:'button',text:'الغي الطلب',onclick:async()=>{await safe(()=>col('requests').doc(myReq.id).delete(),'اتلغى الطلب');closeModal();}}))));
   }else if(it.status==='done'){
     body.append(h('p',{class:'meta',text:'الحاجة دي اتحجزت لحد تاني.'}));
@@ -338,7 +312,7 @@ function openDetail(id){
     form.addEventListener('submit',async e=>{e.preventDefault();
       if(!ensureAccount())return;
       const ok=await safe(()=>col('requests').doc(reqId(it.id,S.me)).set({itemId:it.id,itemTitle:it.title,itemType:it.type,ownerId:it.ownerId,fromId:S.me,
-        message:$('#r-msg').value.trim(),offer:$('#r-off')?.value||'',status:'pending',createdAt:Date.now()}),'الطلب اتبعت');
+        message:$('#r-msg').value.trim(),offer:$('#r-off')?.value||'',fromContact:S.myContact||'',status:'pending',createdAt:Date.now()}),'الطلب اتبعت');
       if(ok)closeModal();});
     body.append(form);
   }
@@ -408,17 +382,17 @@ function renderMine(){
       return h('div',{class:'item'},h('h3',{text:r.itemTitle}),
         h('div',{class:'kv'},h('span',{class:'pill',text:'من: '+(f?.name||'طالب')}),f?.faculty&&h('span',{class:'pill',text:f.faculty}),h('span',{class:'st '+r.status,text:{pending:'مستني ردك',accepted:'قبلته',rejected:'رفضته'}[r.status]})),
         r.offer&&h('p',{text:'هيديك: '+r.offer}),r.message&&h('p',{class:'desc',text:r.message}),
-        r.status==='accepted'&&h('div',{class:'contact',text:'كلّم '+(f?.name||'الطالب')+': '+(f?.contact||'—')}),
+        r.status==='accepted'&&h('div',{class:'contact',text:'كلّم '+(f?.name||'الطالب')+': '+(r.fromContact||'—')}),
         r.status==='pending'&&h('div',{class:'actions'},
           h('button',{class:'btn sm primary',type:'button',text:'قبول',onclick:async()=>{
-            await safe(async()=>{await col('requests').doc(r.id).update({status:'accepted'});await col('items').doc(r.itemId).update({status:'done'});},'اتقبل الطلب');}}),
+            await safe(async()=>{await col('requests').doc(r.id).update({status:'accepted',ownerContact:S.myContact||''});await col('items').doc(r.itemId).update({status:'done'});},'اتقبل الطلب');}}),
           h('button',{class:'btn sm danger',type:'button',text:'رفض',onclick:()=>safe(()=>col('requests').doc(r.id).update({status:'rejected'}),'اترفض الطلب')})));}))
       :h('div',{class:'empty'},h('h3',{text:'مفيش طلبات لسه'}),h('p',{text:'أول ما حد يطلب حاجة من عروضك هتلاقيها هنا.'}));
   }else{
     content=sent.length?h('div',{class:'list'},...sent.map(r=>{const o=stu(r.ownerId);
       return h('div',{class:'item'},h('h3',{text:r.itemTitle}),
         h('div',{class:'kv'},h('span',{class:'pill',text:TYPES[r.itemType]}),h('span',{class:'st '+r.status,text:{pending:'مستني الرد',accepted:'اتقبل',rejected:'اتّرفض'}[r.status]})),
-        r.status==='accepted'&&h('div',{class:'contact',text:'كلّم '+(o?.name||'صاحب الحاجة')+': '+(o?.contact||'—')}),
+        r.status==='accepted'&&h('div',{class:'contact',text:'كلّم '+(o?.name||'صاحب الحاجة')+': '+(r.ownerContact||'—')}),
         r.status==='pending'&&h('div',{class:'actions'},h('button',{class:'btn sm danger',type:'button',text:'الغي الطلب',onclick:()=>safe(()=>col('requests').doc(r.id).delete(),'اتلغى الطلب')})));}))
       :h('div',{class:'empty'},h('h3',{text:'ما بعتّش طلبات'}),h('p',{text:'تصفح العروض وابعت طلب على اللي يعجبك.'}));
   }
@@ -433,13 +407,13 @@ function refresh(){
     if(sa)sa.textContent=String(a);if(sn)sn.textContent=String(n);return;}
   renderMain();}
 addEventListener('hashchange',route);
-$('#b-profile').addEventListener('click',()=>{if(!S.me||!S.db){toast('لازم تسجل دخول الأول');return;}openProfile();});
+$('#b-profile').addEventListener('click',()=>{if(!S.db){toast('مش قادرين نوصل للبيانات دلوقتي');return;}if(!S.me){window.__signIn&&window.__signIn();return;}openProfile();});
 $('#b-add').addEventListener('click',()=>openForm());
 route();
 
 /* ---------- boot ---------- */
 (async()=>{
-  const c=window.claude;
+  const c=await (window.claudeReady||window.claude);
   const [db,user]=c?await Promise.all([c.use('db'),c.use('user')]):[null,null];
   if(!db){S.offline=true;refresh();return;}
   S.db=db;
@@ -450,7 +424,13 @@ route();
   const fail=()=>{clearTimeout(timer);S.offline=true;refresh();};
   const mapDocs=s=>s.docs.map(d=>({id:d.id,...d.data()}));
   db.collection('items').orderBy('createdAt','desc').onSnapshot(s=>{S.items=mapDocs(s);done('i');refresh();},fail);
-  db.collection('requests').onSnapshot(s=>{S.reqs=mapDocs(s);done('r');refresh();},fail);
+  const rq={a:[],b:[]};
+  const mergeReq=()=>{const m={};[...rq.a,...rq.b].forEach(r=>{m[r.id]=r;});S.reqs=Object.values(m);done('r');refresh();};
+  if(S.me){ // each person only reads the requests they sent or received
+    db.collection('requests').where('fromId','==',S.me).onSnapshot(s=>{rq.a=mapDocs(s);mergeReq();},fail);
+    db.collection('requests').where('ownerId','==',S.me).onSnapshot(s=>{rq.b=mapDocs(s);mergeReq();},fail);
+    db.collection('private').doc(S.me).onSnapshot(s=>{S.myContact=s.exists?(s.data().contact||''):'';},()=>{});
+  }else{done('r');}
   db.collection('students').onSnapshot(s=>{S.students=Object.fromEntries(s.docs.map(d=>[d.id,d.data()]));done('s');refresh();},fail);
   refresh();
 })();
